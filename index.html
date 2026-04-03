@@ -1,0 +1,497 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
+<head>
+<style>
+  body {
+    background-color: white;
+    padding: 100px;
+    width: 1000px;
+    margin: auto;
+    text-align: left;
+    font-weight: 300;
+    font-family: 'Open Sans', sans-serif;
+    color: #121212;
+  }
+  h1, h2, h3, h4 {
+    font-family: 'Source Sans Pro', sans-serif;
+  }
+  kbd {
+    color: #121212;
+  }
+</style>
+<title>CS 184 Path Tracer</title>
+<meta http-equiv="content-type" content="text/html; charset=utf-8" />
+<link href="https://fonts.googleapis.com/css?family=Open+Sans|Source+Sans+Pro" rel="stylesheet">
+
+<script>
+  MathJax = {
+    tex: {
+      inlineMath: [['$', '$'], ['\\(', '\\)']]
+    }
+  };
+</script>
+<script id="MathJax-script" async
+  src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js">
+</script>
+
+</head>
+
+
+<body>
+
+<h1 align="middle">CS 184: Computer Graphics and Imaging, Spring 2026</h1>
+<h1 align="middle">Project 3-1: Path Tracer</h1>
+<h2 align="middle">Ayush Mahale, Amitoj Wadhwa</h2>
+
+<!-- Add Website URL -->
+<h2 align="middle">Website URL: <a href="TODO">TODO</a></h2>
+
+<br><br>
+
+
+<div align="center">
+  <table style="width=100%">
+      <tr>
+          <td align="middle">
+          <img src="images/example_image.png" width="480px" />
+          <figcaption align="middle">Cool bunny</figcaption>
+      </tr>
+  </table>
+</div>
+
+<div>
+
+<h2 align="middle">Overview</h2>
+<p>
+    For this homework, I built a full path tracer from scratch. I started by adding direct lighting, so the renderer could handle shadows and light sources properly. Then I extended it with recursive path tracing, which allowed the light to bounce around the scene and capture effects like soft shadows and color bleeding. Also, to keep things efficient when tracing deeper light paths, I implemented Russian Roulette, which cuts down unnecessary computations while keeping the results accurate. Lastly, I also added adaptive sampling, so the renderer spends more effort on complex, detailed regions and less on simple ones, improving performance while maintaining high image quality.
+</p>
+<br>
+
+<h2 align="middle">Part 1: Ray Generation and Scene Intersection (20 Points)</h2>
+<!-- Walk through the ray generation and primitive intersection parts of the rendering pipeline.
+Explain the triangle intersection algorithm you implemented in your own words.
+Show images with normal shading for a few small .dae files. -->
+
+<h3>
+  Walk through the ray generation and primitive intersection parts of the rendering pipeline.
+</h3>
+<p>
+  In Part 1, I set up the basics of the rendering pipeline-starting with generating camera rays, sampling pixels, and checking for intersections with triangles and spheres. The process starts in raytrace_pixel. For each pixel, I generate ns_aa sample rays. I pick a point inside that pixel using a grid sampler, then normalize it by the image's width and height before sending those coordinates into Camera::generate_ray.
+</p>
+<p>
+  Inside generate_ray, I take those image-space coordinates (which land in the [0,1] x [0,1] range) and map them onto a virtual sensor plane at z=-1 in camera space. I scale x and y by the camera's field of view, then build a ray direction from the camera origin through the sampled sensor point. After normalizing it, I transform it into world space using the camera-to-world matrix. I also set up the ray's min_t and max_t values based on the camera's near and far clip planes.
+  </p>
+  <p>
+  When a ray is ready, raytrace_pixel passes it to est_radiance_global_illumination, which calculates the color we see along that ray. For now, this function relies on primitive intersection tests and just returns the ray direction or surface normals for debugging visuals. The ray is tested against the BVH, which checks for intersections with actual primitives. For triangles, I wrote both has_intersection and intersect in triangle.cpp. For spheres, I handled test, has_intersection, and intersect in sphere.cpp. If the ray intersects something, I update ray.max_t to store the closest hit, and fill out the Intersection structure with the distance, normal, primitive pointer, and BSDF. That way, later rendering stages can figure out shading at the right spot.
+</p>
+<br>
+
+<h3>
+  Explain the triangle intersection algorithm you implemented in your own words.
+</h3>
+<p>
+  I used the Möller-Trumbore style method for triangle intersection, based on barycentric coordinates. First, I defined the two triangle edges: e1 = p2 - p1 and e2 = p3 - p1. From there, I used a sequence of cross products and dot products to solve for the intersection parameters. This gave me the ray parameter t along with barycentric coordinates for the hit point.
+</p>
+<p>
+  To decide whether the intersection is valid, I checked that t lies between min_t and max_t. I also checked that the barycentric coordinates are nonnegative and that their sum is at most 1. If those conditions hold, then the ray intersects a point inside the triangle rather than outside its boundaries.
+</p>
+<p>
+  In has_intersection, I only check whether the hit is valid and update r.max_t so that any farther intersections can be ignored. In intersect, I also record the full hit information. I compute the surface normal by interpolating the three vertex normals using the barycentric weights, then normalize the result and store it in the intersection record. This allows the renderer to display smooth normal shading across triangle surfaces, such as the walls of the Cornell box.
+</p>
+<br>
+
+<h3>
+  Show images with normal shading for a few small .dae files.
+</h3>
+<!-- Example of including multiple figures -->
+<div align="middle">
+  <figure>
+    <img src="images/part1_ray.png" width="400px"/>
+    <figcaption>Ray-direction debug image used to verify camera ray generation and pixel sampling.</figcaption>
+  </figure>
+
+  <figure>
+    <img src="images/part1_cbempty.png" width="400px"/>
+    <figcaption>Normal shading result for CBempty.dae after implementing triangle intersection.</figcaption>
+  </figure>
+
+  <figure>
+    <img src="images/part1_cbspheres.png" width="400px"/>
+    <figcaption>Normal shading result for CBspheres_lambertian.dae after implementing sphere intersection.</figcaption>
+  </figure>
+</div>
+<br>
+
+
+<h2 align="middle">Part 2: Bounding Volume Hierarchy (20 Points)</h2>
+<!-- Walk through your BVH construction algorithm. Explain the heuristic you chose for picking the splitting point.
+Show images with normal shading for a few large .dae files that you can only render with BVH acceleration.
+Compare rendering times on a few scenes with moderately complex geometries with and without BVH acceleration. Present your results in a one-paragraph analysis. -->
+
+<h3>
+  Walk through your BVH construction algorithm. Explain the heuristic you chose for picking the splitting point.
+</h3>
+<p>
+  I started by handling ray-box intersections in BBox::intersect using the slab method. For each axis, I found where the ray entered and exited the box, swapping the values if the ray was traveling in the negative direction. Then I took the overlap of the valid intervals across x, y, and z. If the final interval wasn't empty, it meant the ray intersected the bounding box.
+</p>
+<p>
+  Next, in BVHAccel::construct_bvh, I set up a recursive process to build the BVH over a range of primitives. I computed a bounding box for everything in the current range, along with a centroid bounding box based on the center of each primitive's bounding box. If there were max_leaf_size or fewer primitives, I made the current node a leaf and stored the primitive range directly. Otherwise, I picked the splitting axis where the centroid bounding box had the greatest extent. Then I split the primitives at the midpoint along that axis—primitives with centroids to the left went left, and the rest went right. If everything fell to one side and the partition failed, I fell back to a median split using nth_element, just to make sure the recursion always made progress.
+</p>
+<p>
+  When traversing the BVH, both has_intersection and intersect first check the ray against the current node's bounding box. If the ray misses, I skip that entire subtree. If the node is a leaf, I test the ray only against the primitives stored in that leaf's range. For has_intersection, I return immediately if I find any hit. For intersect, I keep checking all possible hits so I can update ray.max_t and preserve the closest one. For internal nodes, I recursively check both children and combine the results.
+</p>
+<p>
+  My splitting heuristic looks for the axis where the primitive centroids are spread out the most, then splits at the midpoint along that axis. If the centroids are spread widest in one direction, that usually gives the best spatial separation. Midpoint splitting keeps the method simple and fast, and if all the primitives end up on one side, the median split fallback prevents bad recursion.
+</p>
+<p>
+  Once I got BVH acceleration working, I tested it on larger scenes like cow.dae, maxplanck.dae, and CBlucy.dae using normal shading. Everything rendered correctly, and much faster than with a single-node setup. The BVH really helps here, since it lets the renderer handle scenes with thousands or even hundreds of thousands of primitives without taking forever.
+</p>
+
+<h3>
+  Show images with normal shading for a few large .dae files that you can only render with BVH acceleration.
+</h3>
+<!-- Example of including multiple figures -->
+<div align="middle">
+  <table style="width:100%">
+    <tr align="center">
+      <td>
+        <img src="images/maxplanck.png" align="middle" width="400px"/>
+        <figcaption>maxplanck.dae rendered with normal shading and BVH acceleration.</figcaption>
+      </td>
+      <td>
+        <img src="images/CBlucy.png" align="middle" width="400px"/>
+        <figcaption>CBlucy.dae rendered with normal shading and BVH acceleration.</figcaption>
+      </td>
+    </tr>
+    <tr align="center">
+      <td>
+        <img src="images/cow.png" align="middle" width="400px"/>
+        <figcaption>cow.dae rendered with normal shading and BVH acceleration.</figcaption>
+      </td>
+      <td>
+      </td>
+    </tr>
+  </table>
+</div>
+<br>
+
+<h3>
+  Compare rendering times on a few scenes with moderately complex geometries with and without BVH acceleration. Present your results in a one-paragraph analysis.
+</h3>
+<p>
+  To see how much BVH helped, I rendered cow.dae twice: once with BVH and once without, using the same settings both times. Without BVH, the render took 3.29 seconds and each ray averaged about 659 primitive intersection tests. With BVH enabled, the render finished in about 0.04 seconds, with only about 5 intersection tests per ray. That's roughly 83 times faster. BVH makes a huge difference by quickly rejecting large parts of the scene that a ray never touches. Instead of checking hundreds of unnecessary primitives, the renderer can skip straight to the relevant geometry, which makes even fairly complex scenes much more manageable.
+</p>
+<br>
+
+<h2 align="middle">Part 3: Direct Illumination (20 Points)</h2>
+<!-- Walk through both implementations of the direct lighting function.
+Show some images rendered with both implementations of the direct lighting function.
+Focus on one particular scene with at least one area light and compare the noise levels in soft shadows when rendering with 1, 4, 16, and 64 light rays (the -l flag) and with 1 sample per pixel (the -s flag) using light sampling, not uniform hemisphere sampling.
+Compare the results between uniform hemisphere sampling and lighting sampling in a one-paragraph analysis. -->
+
+<h3>
+  Walk through both implementations of the direct lighting function.
+</h3>
+<p>
+  In Part 3, I worked on two direct lighting estimators: uniform hemisphere sampling and importance sampling over the lights. Since the Lambertian BRDF is constant, DiffuseBSDF::f basically returns the surface reflectance divided by π. In sample_f, I pick an incoming direction wi from the hemisphere, store its PDF, and return the BSDF value for (wo, wi).
+</p>
+<p>
+  Next, I implemented zero_bounce_radiance, which just returns the emission of the intersected surface. This lets the ceiling light show up even before any reflected light comes into play. After that, I put together estimate_direct_lighting_hemisphere. Here, I set up a local frame at the hit point using the surface normal, sample directions uniformly across the hemisphere, convert them into world coordinates, and cast shadow rays. If a sampled ray reaches an emissive surface, I add its contribution using the diffuse BSDF, the cosine term, and the hemisphere PDF. But since this method samples blindly, most rays miss the light source, so the final image ends up pretty noisy.
+</p>
+<p>
+  Then I moved on to estimate_direct_lighting_importance. Instead of sampling random hemisphere directions, this one samples directions directly from each light in the scene. For every sampled direction, I cast a shadow ray toward the light and check whether it gets blocked. If it does not, I add in its contribution using the emitted radiance, the BSDF value, the cosine term, and the light's PDF. This method works better because it focuses samples on directions that actually matter for the lighting, so it gives more efficient results.
+</p>
+<p>
+  I wrapped it up by updating one_bounce_radiance to choose between the two estimators based on the direct_hemisphere_sample flag, and I updated est_radiance_global_illumination to return both zero-bounce and one-bounce radiance.
+</p>
+
+<h3>
+  Show some images rendered with both implementations of the direct lighting function.
+</h3>
+<!-- Example of including multiple figures -->
+<div align="middle">
+  <table style="width:100%">
+    <tr align="center">
+      <td><h3>Uniform Hemisphere Sampling</h3></td>
+      <td><h3>Light Sampling</h3></td>
+    </tr>
+    <tr align="center">
+      <td>
+        <img src="images/CBbunny_H_16_8.png" align="middle" width="360px"/>
+        <figcaption>CBbunny rendered using direct lighting with uniform hemisphere sampling.</figcaption>
+      </td>
+      <td>
+        <img src="images/CBbunny_I_16_8.png" align="middle" width="360px"/>
+        <figcaption>CBbunny rendered using direct lighting with importance sampling over lights.</figcaption>
+      </td>
+    </tr>
+  </table>
+</div>
+<br>
+
+<h3>
+  Focus on one particular scene with at least one area light and compare the noise levels in <b>soft shadows</b> when rendering with 1, 4, 16, and 64 light rays (the -l flag) and with 1 sample per pixel (the -s flag) using light sampling, <b>not</b> uniform hemisphere sampling.
+</h3>
+<!-- Example of including multiple figures -->
+<div align="middle">
+  <table style="width:100%">
+    <tr align="center">
+      <td>
+        <img src="images/bunny_I_1_1.png" align="middle" width="320px"/>
+        <figcaption>1 Light Ray (CBbunny.dae)</figcaption>
+      </td>
+      <td>
+        <img src="images/bunny_I_1_4.png" align="middle" width="320px"/>
+        <figcaption>4 Light Rays (CBbunny.dae)</figcaption>
+      </td>
+    </tr>
+    <tr align="center">
+      <td>
+        <img src="images/bunny_I_1_16.png" align="middle" width="320px"/>
+        <figcaption>16 Light Rays (CBbunny.dae)</figcaption>
+      </td>
+      <td>
+        <img src="images/bunny_I_1_64.png" align="middle" width="320px"/>
+        <figcaption>64 Light Rays (CBbunny.dae)</figcaption>
+      </td>
+    </tr>
+  </table>
+</div>
+<p>
+ I zeroed in on the bunny scene for this comparison since it has an area light and shows nice soft shadows under the bunny. With just one light sample, the image came out pretty noisy, especially in the shadow right under the bunny and across the floor. Bumping it up to 4 samples already made a big difference, and the noise dropped a lot. At 16 samples, the soft shadow looked much smoother, and by the time I got to 64 samples, the result was even cleaner. That all makes sense, since more light samples reduce the variance in the direct lighting estimate, so the soft-shadow regions in particular benefit as the noise fades away.</p>
+<br>
+
+<h3>
+  Compare the results between uniform hemisphere sampling and lighting sampling in a one-paragraph analysis.
+</h3>
+<p>
+    I zeroed in on the bunny scene for this comparison since it has an area light and shows nice soft shadows under the bunny. With just one light sample, the image came out pretty noisy, especially in the shadow right under the bunny and across the floor. Bumping it up to 4 samples already made a big difference, and the noise dropped a lot. At 16 samples, the soft shadow looked much smoother, and by the time I got to 64 samples, the result was even cleaner. That all makes sense, since more light samples reduce the variance in the direct lighting estimate, so the soft-shadow regions in particular benefit as the noise fades away.
+</p>
+<br>
+
+
+<h2 align="middle">Part 4: Global Illumination (20 Points)</h2>
+<!-- Walk through your implementation of the indirect lighting function.
+Show some images rendered with global (direct and indirect) illumination. Use 1024 samples per pixel.
+Pick one scene and compare rendered views first with only direct illumination, then only indirect illumination. Use 1024 samples per pixel. (You will have to edit PathTracer::at_least_one_bounce_radiance(...) in your code to generate these views.)
+For CBbunny.dae, compare rendered views with max_ray_depth set to 0, 1, 2, 3, and 100 (the -m flag). Use 1024 samples per pixel.
+Pick one scene and compare rendered views with various sample-per-pixel rates, including at least 1, 2, 4, 8, 16, 64, and 1024. Use 4 light rays.
+You will probably want to use the instructional machines for the above renders in order to not burn up your own computer for hours. -->
+
+<h3>
+  Walk through your implementation of the indirect lighting function.
+</h3>
+<p>
+  In Part 4, I took the renderer from handling just direct lighting to full global illumination by adding recursive tracing for indirect light bounces. Now, at each surface hit, it samples a new incoming direction using the BSDF, fires off a ray that way, and then recursively figures out the radiance coming from further bounces.
+</p>
+<p>
+  Here's how I broke it down: I built a local shading frame from the surface normal, converted the outgoing direction into object space, and used bsdf->sample_f to get a sampled direction (wi), the BSDF value, and a PDF. Then I transformed wi back into world space, made a new ray from the intersection point with a small EPS_F offset to avoid self-intersections, and shot it into the scene. If that new ray hit something else, I called at_least_one_bounce_radiance again on the new intersection. I weighted the resulting radiance by the BSDF, the cosine term, and the inverse PDF, basically following Monte Carlo integration for the rendering equation.
+</p>
+<p>
+  I also tweaked est_radiance_global_illumination so whenever a camera ray hits the scene, it returns both the zero-bounce radiance and the recursive bounce radiance. This way, the renderer captures both emitted light and bounced light. To prevent infinite recursion, I initialized each camera ray with r.depth = max_ray_depth inside raytrace_pixel, and knocked depth down by one every time I spawned a new bounce ray. Once depth reached 1, recursion stopped.
+</p>
+<p>
+For Russian Roulette, I changed the recursion so after the first indirect bounce, each path keeps going only with a certain probability. If the path continues, I divide its contribution by that continuation probability to keep the estimator unbiased. This made it way more efficient for high maximum depths, since you do not have to trace every path all the way to the end. In practice, I could compare results at m = 100 and still get images that matched the fully accumulated “correct” results pretty well.
+</p>
+<br>
+
+<h3>
+  Show some images rendered with global (direct and indirect) illumination. Use 1024 samples per pixel.
+</h3>
+<!-- Example of including multiple figures -->
+<div align="middle">
+  <table style="width:100%">
+    <tr align="center">
+      <td>
+        <img src="images/bunny_gi.png" align="middle" width="400px"/>
+        <figcaption>CBbunny.dae with full global illumination at 1024 samples per pixel.</figcaption>
+      </td>
+      <td>
+        <img src="images/spheres_gi.png" align="middle" width="400px"/>
+        <figcaption>CBspheres_lambertian.dae with full global illumination at 1024 samples per pixel.</figcaption>
+      </td>
+    </tr>
+  </table>
+</div>
+<br>
+<p>
+I rendered CBbunny.dae and CBspheres_lambertian.dae with full global illumination at 1024 samples per pixel. Right away, you can see the lighting looks way softer and more realistic compared to the direct-lighting-only renders from Part 3. The bunny scene really benefits because indirect light fills in the darker spots inside the box and smooths out the contrast. In the spheres scene, global illumination shows up clearly too: shadows are gentler, and you can actually see color bleeding from the red and blue walls onto the spheres.
+</p>
+<br>
+
+<h3>
+  Pick one scene and compare rendered views first with only direct illumination, then only indirect illumination. Use 1024 samples per pixel. (You will have to edit PathTracer::at_least_one_bounce_radiance(...) in your code to generate these views.)
+</h3>
+<!-- Example of including multiple figures -->
+<div align="middle">
+  <table style="width:100%">
+    <tr align="center">
+      <td>
+        <img src="images/bunny_direct.png" align="middle" width="400px"/>
+        <figcaption>Only direct illumination for CBbunny.dae.</figcaption>
+      </td>
+      <td>
+        <img src="images/bunny_indirect.png" align="middle" width="400px"/>
+        <figcaption>Only indirect illumination for CBbunny.dae.</figcaption>
+      </td>
+    </tr>
+  </table>
+</div>
+<br>
+<p>
+    With CBbunny.dae, I ran a comparison: direct-only versus indirect-only. The direct-only render comes out with stronger contrast, a darker underside on the bunny, and sharper highlights since the light is just coming straight from the source. The indirect-only render is much softer and dimmer, but it is obvious the walls, floor, and ceiling are bouncing light back into the scene. Even without any direct contribution, you can still clearly make out the bunny and the box just from all the reflected light bouncing around inside the Cornell box. It makes it obvious that global illumination is a combination of both parts: direct light shapes the scene, but indirect light fills it in, softens things, and adds realism.
+</p>
+<br>
+
+<h3>
+  For CBbunny.dae, compare rendered views with max_ray_depth set to 0, 1, 2, 3, and 100 (the -m flag). Use 1024 samples per pixel.
+</h3>
+<!-- Example of including multiple figures -->
+<div align="middle">
+  <table style="width:100%">
+    <tr align="center">
+      <td>
+        <img src="images/bunny_rr_m0.png" align="middle" width="260px"/>
+        <figcaption>max_ray_depth = 0 (CBbunny.dae)</figcaption>
+      </td>
+      <td>
+        <img src="images/bunny_rr_m1.png" align="middle" width="260px"/>
+        <figcaption>max_ray_depth = 1 (CBbunny.dae)</figcaption>
+      </td>
+    </tr>
+    <tr align="center">
+      <td>
+        <img src="images/bunny_rr_m2.png" align="middle" width="260px"/>
+        <figcaption>max_ray_depth = 2 (CBbunny.dae)</figcaption>
+      </td>
+      <td>
+        <img src="images/bunny_rr_m3.png" align="middle" width="260px"/>
+        <figcaption>max_ray_depth = 3 (CBbunny.dae)</figcaption>
+      </td>
+    </tr>
+    <tr align="center">
+      <td colspan="2">
+        <img src="images/bunny_rr_m100.png" align="middle" width="300px"/>
+        <figcaption>max_ray_depth = 100 (CBbunny.dae)</figcaption>
+      </td>
+    </tr>
+  </table>
+</div>
+<br>
+<p>
+    When I bumped up max_ray_depth, the images got more complete with each step. At m = 0, you only see emission, so the scene is much darker and has no reflected light. At m = 1, it is basically a direct-light render, with the main shadows already visible. Once I got to m = 2 and m = 3, indirect light really started showing up, especially in the shaded parts on the bunny and around the box walls. By m = 100, the result looked nearly identical to the high-bounce renders, which is exactly what Russian Roulette is supposed to do: let the recursive estimator converge while later bounces barely change the scene anymore.
+</p>
+<p>
+    If I had to pick out the key changes, the second bounce is the standout. It is where the scene really gets that soft fill and where you start seeing color bleeding from the side walls. The third bounce does not add as much energy, but it still helps soften everything and pushes the lighting toward realism. Compared to rasterization, these extra bounces are what make path tracing feel so much more lifelike. Rasterization usually stops at direct lighting unless you start stacking on extra tricks.
+</p>
+<br>
+
+<h3>
+  Pick one scene and compare rendered views with various sample-per-pixel rates, including at least 1, 2, 4, 8, 16, 64, and 1024. Use 4 light rays.
+</h3>
+<!-- Example of including multiple figures -->
+<div align="middle">
+  <table style="width:100%">
+    <tr align="center">
+      <td>
+        <img src="images/spp1.png" align="middle" width="260px"/>
+        <figcaption>1 sample per pixel (CBbunny.dae)</figcaption>
+      </td>
+      <td>
+        <img src="images/spp2.png" align="middle" width="260px"/>
+        <figcaption>2 samples per pixel (CBbunny.dae)</figcaption>
+      </td>
+    </tr>
+    <tr align="center">
+      <td>
+        <img src="images/spp4.png" align="middle" width="260px"/>
+        <figcaption>4 samples per pixel (CBbunny.dae)</figcaption>
+      </td>
+      <td>
+        <img src="images/spp8.png" align="middle" width="260px"/>
+        <figcaption>8 samples per pixel (CBbunny.dae)</figcaption>
+      </td>
+    </tr>
+    <tr align="center">
+      <td>
+        <img src="images/spp16.png" align="middle" width="260px"/>
+        <figcaption>16 samples per pixel (CBbunny.dae)</figcaption>
+      </td>
+      <td>
+        <img src="images/spp64.png" align="middle" width="260px"/>
+        <figcaption>64 samples per pixel (CBbunny.dae)</figcaption>
+      </td>
+    </tr>
+    <tr align="center">
+      <td colspan="2">
+        <img src="images/spp1024.png" align="middle" width="320px"/>
+        <figcaption>1024 samples per pixel (CBbunny.dae)</figcaption>
+      </td>
+    </tr>
+  </table>
+</div>
+<br>
+<p>
+  For sample count comparisons, I used CBbunny.dae and left the light sampling settings alone, only changing the samples per pixel. The basic lighting stayed consistent in every image, but Monte Carlo noise dropped steadily as I raised the sample count. At 1 or 2 samples, the render was very noisy, especially on the bunny, the walls, and the soft shadow regions. At 4, 8, and 16 samples, things got smoother, but there was still visible grain. With 64 samples, the scene cleaned up a lot, and at 1024, the result was pretty much smooth and converged.
+</p>
+<p>
+That is exactly what I expected from Monte Carlo rendering: more samples do not change how the light actually works, but they do cut down on variance. This is most noticeable in the soft indirect-lit areas and shadow transitions, where low sample counts create a lot of noise. Basically, increasing the sample count improves image quality and stability, but it does not change the lighting itself.
+</p>
+<br>
+
+
+<h2 align="middle">Part 5: Adaptive Sampling (20 Points)</h2>
+<!-- Explain adaptive sampling. Walk through your implementation of the adaptive sampling.
+Pick one scene and render it with at least 2048 samples per pixel. Show a good sampling rate image with clearly visible differences in sampling rate over various regions and pixels. Include both your sample rate image, which shows your how your adaptive sampling changes depending on which part of the image you are rendering, and your noise-free rendered result. Use 1 sample per light and at least 5 for max ray depth. -->
+
+<h3>
+  Explain adaptive sampling. Walk through your implementation of the adaptive sampling.
+</h3>
+<p>
+Adaptive sampling tries to save time by not wasting the same number of samples on every single pixel. Some parts of the image converge really quickly, like large smooth wall regions, but edges of objects, shadows, and spots with tricky lighting take more effort. Instead of pushing every pixel all the way to the max sample count, the renderer checks as it goes. If a pixel looks like it has already converged, it stops sampling there and moves on.
+</p>
+<p>
+For my version, I built adaptive sampling right into the raytrace_pixel function. Each time a sample landed, I added up the pixel color and the stats I'd need to judge convergence. I kept track of the sum of illuminances and the sum of their squares. That way, I could estimate the mean and variance without having to keep every single sample around. Every samplesPerBatch samples, I ran a check: I calculated the confidence interval 
+I=1.96⋅sqrt(variance/n), then compared that to maxTolerance * mu, with mu as the running mean. If I was below the threshold, the pixel was done; if not, I kept going, stopping only if it eventually converged or I hit the max sample count.
+</p>
+<p>
+What's interesting here is that you can actually see the renderer working harder where it matters. When I visualized the sampling rates, smooth wall regions ended up using way fewer samples, but things like the bunny's outline, contact shadows, and places where lighting changes quickly really soaked up the rays. It makes perfect sense, since variance in those places is higher, so they take longer to converge. The final renders still look crisp, but when you check the sample-rate image, it is obvious: the renderer is smart about where it puts its effort, not just blasting every pixel the same way.
+</p>
+<p>
+I tested adaptive sampling with CBbunny.dae and CBspheres_lambertian.dae, using 2048 max samples per pixel, 1 light ray, and max ray depth 5. Both ended up looking smooth and stable. The rate images make the adaptive strategy stand out really clearly: in the bunny scene, most of the box stays calm blue or green, but the bunny's edges, ears, and contact shadows glow red since they needed more samples. The spheres scene is similar—regions near shadows and object boundaries show higher sample counts, while broad smooth surfaces stay low. Overall, it is doing exactly what adaptive sampling is supposed to do: protecting image quality while only spending extra effort where the image actually needs it.</p>
+</p>
+<br>
+
+<h3>
+  Pick two scenes and render them with at least 2048 samples per pixel. Show a good sampling rate image with clearly visible differences in sampling rate over various regions and pixels. Include both your sample rate image, which shows your how your adaptive sampling changes depending on which part of the image you are rendering, and your noise-free rendered result. Use 1 sample per light and at least 5 for max ray depth.
+</h3>
+<!-- Example of including multiple figures -->
+<div align="middle">
+  <table style="width:100%">
+    <tr align="center">
+      <td>
+        <img src="images/bunny_part5.png" align="middle" width="400px"/>
+        <figcaption>CBbunny.dae rendered with adaptive sampling.</figcaption>
+      </td>
+      <td>
+        <img src="images/bunny_part5_rate.png" align="middle" width="400px"/>
+        <figcaption>Adaptive sampling rate image for CBbunny.dae.</figcaption>
+      </td>
+    </tr>
+    <tr align="center">
+      <td>
+        <img src="images/spheres_part5.png" align="middle" width="400px"/>
+        <figcaption>CBspheres_lambertian.dae rendered with adaptive sampling.</figcaption>
+      </td>
+      <td>
+        <img src="images/spheres_part5_rate.png" align="middle" width="400px"/>
+        <figcaption>Adaptive sampling rate image for CBspheres_lambertian.dae.</figcaption>
+      </td>
+    </tr>
+  </table>
+</div>
+<br>
+
+
+</body>
+</html>
