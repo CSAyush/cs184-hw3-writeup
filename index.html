@@ -491,6 +491,32 @@ I tested adaptive sampling with CBbunny.dae and CBspheres_lambertian.dae, using 
   </table>
 </div>
 <br>
+<h3>
+  (EC1) Pixel Sampling: Uniform vs Jittered Sampling
+</h3>
+
+<p>
+Below is a comparison between uniform random sampling and jittered sampling at 4 samples per pixel.
+</p>
+
+<div align="middle">
+  <table style="width:100%">
+    <tr align="center">
+      <td>
+        <img src="images/test_sampler.png" align="middle" width="400px"/>
+        <figcaption>Jittered Sampling (4 spp)</figcaption>
+      </td>
+      <td>
+        <img src="images/random_4spp.png" align="middle" width="400px"/>
+        <figcaption>Uniform Random Sampling (4 spp)</figcaption>
+      </td>
+    </tr>
+  </table>
+</div>
+
+<p>
+We implemented a jittered sampling strategy by subdividing each pixel into a grid and sampling once within each cell with a random offset. Compared to uniform random sampling, jittered sampling produces a far more even distribution of samples across the pixel. As we see in the comparison above uniform sampling results in clumping and high-frequency noise, whereas jittered sampling reduces variance and produces a more visually uniform noise pattern at the same sample count. This demonstrates the effectiveness of stratified sampling in improving rendering quality without increasing the number of samples.
+</p>
 
 
 </body>
